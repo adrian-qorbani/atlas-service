@@ -310,8 +310,7 @@ make dev-apply-grafana
 make dev-apply-loki
 
 # Deploy Alloy
-kustomize build zarf/k8s/monitoring/alloy | kubectl apply -f -
-kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/alloy
+make dev-apply-alloy
 ```
 
 ### Verify Deployment
