@@ -22,3 +22,10 @@ data:
         access: proxy
         url: http://loki.monitoring.svc.cluster.local:3100
         editable: true
+
+      - name: Tempo
+        uid: tempo
+        type: tempo
+        access: proxy
+        url: http://tempo.monitoring.svc.cluster.local:3200
+        editable: true
