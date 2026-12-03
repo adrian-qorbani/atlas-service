@@ -164,6 +164,11 @@ dev-load-prometheus:
 	kind load image-archive /tmp/prometheus.tar --name $(KIND_CLUSTER)
 	rm /tmp/prometheus.tar
 
+dev-load-loki:
+	docker image save --platform linux/amd64 --output /tmp/loki.tar $(LOKI)
+	kind load image-archive /tmp/loki.tar --name $(KIND_CLUSTER)
+	rm /tmp/loki.tar
+
 dev-load-grafana:
 	docker image save --platform linux/amd64 --output /tmp/grafana.tar $(GRAFANA)
 	kind load image-archive /tmp/grafana.tar --name $(KIND_CLUSTER)
@@ -221,6 +226,10 @@ dev-apply-monitoring:
 dev-apply-grafana:
 	kustomize build zarf/k8s/monitoring/grafana | kubectl apply -f -
 	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/grafana
+
+dev-apply-loki:
+	kustomize build zarf/k8s/monitoring/loki | kubectl apply -f -
+	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/loki
 
 dev-restart:
 	kubectl rollout restart deployment $(AUTH_APP) --namespace=$(NAMESPACE)
@@ -283,6 +292,7 @@ dev-forward-all:
 	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3010:3010 &
 	kubectl port-forward -n monitoring svc/prometheus 9090:9090 &
 	kubectl port-forward -n monitoring svc/grafana 3002:3000 &
+	kubectl port-forward -n monitoring svc/loki 3100:3100
 
 # ==============================================================================
 
@@ -374,3 +384,6 @@ curl-prometheus:
 
 curl-grafana:
 	curl -i "http://localhost:3002/"
+
+curl-loki:
+	curl http://localhost:3100/ready
