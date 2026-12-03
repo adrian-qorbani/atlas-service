@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 type ctxKey int
@@ -29,8 +31,14 @@ func GetValues(ctx context.Context) *Values {
 	return v
 }
 
-// GetTraceID returns the trace id from the context.
+// GetTraceID returns the active OpenTelemetry trace ID when available,
+// otherwise it returns the request's existing trace ID.
 func GetTraceID(ctx context.Context) string {
+	spanContext := trace.SpanFromContext(ctx).SpanContext()
+	if spanContext.IsValid() {
+		return spanContext.TraceID().String()
+	}
+
 	v, ok := ctx.Value(key).(*Values)
 	if !ok {
 		return "00000000-0000-0000-0000-000000000000"
