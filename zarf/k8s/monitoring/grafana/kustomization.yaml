@@ -12,6 +12,7 @@ configMapGenerator:
   - name: grafana-dashboards
     files:
       - dashboards/atlas-service-overview.json
+      - dashboards/atlas-service-logs.json
 
 generatorOptions:
   disableNameSuffixHash: true

@@ -1,4 +1,11 @@
 .PHONY: build sales auth client
+.PHONY: dev-up dev-down dev-recreate dev-status dev-status-all
+.PHONY: dev-load-db dev-load dev-load-prometheus dev-load-grafana
+.PHONY: dev-apply dev-apply-monitoring dev-apply-grafana
+.PHONY: dev-apply-loki dev-apply-alloy
+.PHONY: test test-race lint vuln-check
+
+.DEFAULT_GOAL := help
 
 # debug
 run:
@@ -36,7 +43,8 @@ GRAFANA         := grafana/grafana:12.2.0
 PROMETHEUS      := prom/prometheus:v3.6.0
 TEMPO           := grafana/tempo:2.8.1
 LOKI            := grafana/loki:3.5.0
-PROMTAIL        := grafana/promtail:3.5.0
+# PROMTAIL        := grafana/promtail:3.5.0
+ALLOY           := grafana/alloy:v1.22.0
 
 KIND_CLUSTER    := atlas-starter-cluster
 NAMESPACE       := sales-system
@@ -75,7 +83,7 @@ dev-docker:
 	docker pull $(PROMETHEUS) & \
 	docker pull $(TEMPO) & \
 	docker pull $(LOKI) & \
-	docker pull $(PROMTAIL) & \
+	docker pull $(ALLOY) & \
 	wait;
 
 
@@ -174,6 +182,11 @@ dev-load-grafana:
 	kind load image-archive /tmp/grafana.tar --name $(KIND_CLUSTER)
 	rm /tmp/grafana.tar
 
+dev-load-alloy:
+	docker image save --platform linux/amd64 --output /tmp/alloy.tar $(ALLOY)
+	kind load image-archive /tmp/alloy.tar --name $(KIND_CLUSTER)
+	rm /tmp/alloy.tar
+
 dev-load-auth:
 	kind load docker-image $(AUTH_IMAGE) --name $(KIND_CLUSTER)
 
@@ -231,6 +244,10 @@ dev-apply-loki:
 	kustomize build zarf/k8s/monitoring/loki | kubectl apply -f -
 	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/loki
 
+dev-apply-alloy:
+	kustomize build zarf/k8s/monitoring/alloy | kubectl apply -f -
+	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/alloy
+
 dev-restart:
 	kubectl rollout restart deployment $(AUTH_APP) --namespace=$(NAMESPACE)
 	kubectl rollout restart deployment $(SALES_APP) --namespace=$(NAMESPACE)
@@ -284,15 +301,40 @@ dev-forward-auth:
 dev-forward-sales:
 	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3000:3000
 
+# dev-forward-all:
+# 	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6100:6100 &
+# 	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3000:3000 &
+# 	kubectl port-forward -n $(NAMESPACE) svc/client-service 3001:3001 &
+# 	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6110:6110 &
+# 	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3010:3010 &
+# 	kubectl port-forward -n monitoring svc/prometheus 9090:9090 &
+# 	kubectl port-forward -n monitoring svc/grafana 3002:3000 &
+# 	kubectl port-forward -n monitoring svc/loki 3100:3100
+
 dev-forward-all:
-	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6100:6100 &
-	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3000:3000 &
-	kubectl port-forward -n $(NAMESPACE) svc/client-service 3001:3001 &
-	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6110:6110 &
-	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3010:3010 &
-	kubectl port-forward -n monitoring svc/prometheus 9090:9090 &
-	kubectl port-forward -n monitoring svc/grafana 3002:3000 &
-	kubectl port-forward -n monitoring svc/loki 3100:3100
+	@set -eu; \
+	pids=""; \
+	cleanup() { \
+		trap - EXIT INT TERM; \
+		echo "\nStopping port-forwards..."; \
+		for pid in $$pids; do \
+			kill "$$pid" 2>/dev/null || true; \
+		done; \
+		wait 2>/dev/null || true; \
+	}; \
+	trap cleanup EXIT; \
+	trap 'exit 130' INT; \
+	trap 'exit 143' TERM; \
+	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6100:6100 & pids="$$pids $$!"; \
+	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3000:3000 & pids="$$pids $$!"; \
+	kubectl port-forward -n $(NAMESPACE) svc/client-service 3001:3001 & pids="$$pids $$!"; \
+	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6110:6110 & pids="$$pids $$!"; \
+	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3010:3010 & pids="$$pids $$!"; \
+	kubectl port-forward -n monitoring svc/prometheus 9090:9090 & pids="$$pids $$!"; \
+	kubectl port-forward -n monitoring svc/grafana 3002:3000 & pids="$$pids $$!"; \
+	kubectl port-forward -n monitoring svc/loki 3100:3100 & pids="$$pids $$!"; \
+	echo "All port-forwards started. Press Ctrl+C to stop them."; \
+	wait
 
 # ==============================================================================
 
@@ -369,14 +411,12 @@ curl-auth2:
 	-H "Authorization: Bearer ${TOKEN}" "http://localhost:61000/auth/authenticate"
 
 grafana-credentials:
-	read -rsp "Choose Grafana admin password: " GRAFANA_PASSWORD
-	echo
-
+	@read -rsp "Choose Grafana admin password: " GRAFANA_PASSWORD; \
+	echo; \
 	kubectl create secret generic grafana-admin \
-	--namespace monitoring \
-	--from-literal=admin-user=admin \
-	--from-literal=admin-password="$GRAFANA_PASSWORD"
-
+		--namespace monitoring \
+		--from-literal=admin-user=admin \
+		--from-literal=admin-password="$$GRAFANA_PASSWORD"; \
 	unset GRAFANA_PASSWORD
 
 curl-prometheus:
@@ -387,3 +427,9 @@ curl-grafana:
 
 curl-loki:
 	curl http://localhost:3100/ready
+
+validate-alloy-config:
+	docker run --rm \
+		-v "$PWD/zarf/k8s/monitoring/alloy/alloy-config.yaml:/tmp/alloy-config.yaml:ro" \
+		grafana/alloy:v1.22.0 \
+		fmt /dev/null
