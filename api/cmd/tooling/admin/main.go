@@ -158,14 +158,17 @@ func GenToken() error {
 	if err != nil {
 		return fmt.Errorf("OPA eval failed for rule: %w", err)
 	}
-
 	if len(results) == 0 {
-		return fmt.Errorf("%w: OPA policy evaluation yielded no results", err)
+		return fmt.Errorf("OPA policy evaluation yielded no results")
 	}
 
 	result, ok := results[0].Bindings["x"].(bool)
-	if !ok || !result {
-		return fmt.Errorf("[%w]: OPA policy rule [%q] not satisfied", results, ok)
+	if !ok {
+		return fmt.Errorf("OPA policy result binding [x] is not a boolean")
+	}
+
+	if !result {
+		return fmt.Errorf("OPA policy rule [x] not satisfied")
 	}
 
 	fmt.Printf("token validated!")
