@@ -18,8 +18,10 @@ import (
 	"github.com/adrian-qorbani/atlas-service/app/api/authclient"
 	"github.com/adrian-qorbani/atlas-service/business/api/sqldb"
 	"github.com/adrian-qorbani/atlas-service/foundation/logger"
+	"github.com/adrian-qorbani/atlas-service/foundation/telemetry"
 	"github.com/adrian-qorbani/atlas-service/foundation/web"
 	"github.com/ardanlabs/conf/v3"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var build string = "develop"
@@ -70,6 +72,11 @@ func run(ctx context.Context, log *logger.Logger) error {
 		Auth struct {
 			Host string `conf:"default:http://auth-service.sales-system.svc.cluster.local:6100"`
 		}
+		Tempo struct {
+			ReporterURI string  `conf:"default:tempo.monitoring.svc.cluster.local:4317"`
+			ServiceName string  `conf:"default:sales"`
+			Probability float64 `conf:"default:1.0"`
+		}
 		DB struct {
 			User         string `conf:"default:postgres"`
 			Password     string `conf:"default:postgres,mask"`
@@ -109,6 +116,33 @@ func run(ctx context.Context, log *logger.Logger) error {
 	log.Info(ctx, "startup", "config", out)
 
 	expvar.NewString("build").Set(cfg.Build)
+
+	// -------------------------------------------------------------------------
+	// Initialize Telemetry
+
+	log.Info(ctx, "startup", "status", "initializing telemetry support")
+
+	tp, err := telemetry.Init(
+		ctx,
+		cfg.Tempo.ServiceName,
+		cfg.Tempo.ReporterURI,
+		cfg.Tempo.Probability,
+	)
+	if err != nil {
+		return fmt.Errorf("initializing telemetry: %w", err)
+	}
+
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(
+			context.Background(),
+			cfg.Web.ShutdownTimeout,
+		)
+		defer cancel()
+
+		if err := tp.Shutdown(shutdownCtx); err != nil {
+			log.Error(ctx, "shutdown", "status", "telemetry shutdown failed", "error", err)
+		}
+	}()
 
 	// -------------------------------------------------------------------------
 	// Database Support
@@ -165,7 +199,7 @@ func run(ctx context.Context, log *logger.Logger) error {
 
 	api := http.Server{
 		Addr:         cfg.Web.APIHost,
-		Handler:      mux.WebAPI(cfgMux, all.Routes()),
+		Handler:      otelhttp.NewHandler(mux.WebAPI(cfgMux, all.Routes()), "sales"),
 		ReadTimeout:  cfg.Web.ReadTimeout,
 		WriteTimeout: cfg.Web.WriteTimeout,
 		IdleTimeout:  cfg.Web.IdleTimeout,
