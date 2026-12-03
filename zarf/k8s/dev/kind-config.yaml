@@ -29,7 +29,7 @@ nodes:
         hostPort: 3100
       # Postgres
       - containerPort: 5432
-        hostPort: 5432
+        hostPort: 15432
       # Prometheus
       - containerPort: 9090
         hostPort: 9090
