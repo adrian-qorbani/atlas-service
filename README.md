@@ -1,153 +1,303 @@
-# Atlas Service
+# Atlas-Service
 
-**Atlas Service** is a data-oriented domain-driven production-grade service designed to explore real-world service architecture, authentication, observability, and Kubernetes-based deployment. It has no frameworks, no magic; two microservices (sales and authentication), a Next.js frontend, and a full Kubernetes deployment on a local kind cluster.
+**Atlas-Service** is a production-oriented Go microservices project exploring software architecture, domain-driven design, authentication, observability, and Kubernetes-based deployment.
 
-The project demonstrates how modern Go services are structured, secured, observed, and deployed in a distributed environment. It is built as a learning project with [ardanlabs/service](https://github.com/ardanlabs/service).
+The system consists of two independently deployed Go services (Sales and Auth), a Next.js frontend, and a PostgreSQL database. It is deployed to a local Kubernetes cluster using kind and Kustomize.
+
+The project emphasizes explicit architecture and minimal framework dependencies. HTTP routing, middleware composition, request handling, and dependency injection are implemented using Go's standard library, providing direct control over the application lifecycle and its underlying components.
+
+Built as an independent engineering project based on the architectural patterns demonstrated in [ardanlabs/service](https://github.com/ardanlabs/service).
 
 ---
- 
-![Dashboard](./dashboard.png)
- 
----
 
-## What I Built
- 
-Most Go projects reach for Gin or Echo framework and call it a day. This one doesn't. Every layer — the HTTP router, middleware chain, error handling, context propagation — is written explicitly so I understand exactly what runs on every request.
- 
-The result is a system I can reason about completely: from a TCP connection arriving at the server, through middleware, down into domain logic, into SQL, and back out as JSON.
- 
+![Atlas-Service Grafana Dashboard](./dashboard.png)
+
 ---
 
 ## Architecture
- 
+
+Atlas-Service separates business functionality, authentication, and infrastructure into independently deployed components.
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│                       kind Cluster                           │
+│                                                              │
+│  ┌──────────────┐       ┌───────────────────────────────┐    │
+│  │   Client     │       │        Sales Service         │    │
+│  │   Next.js    │──────▶│          :3000                │    │
+│  │   :3001      │       │                               │    │
+│  └──────────────┘       │  Users / Products / Homes     │    │
+│                         └───────────────┬───────────────┘    │
+│                                         │                    │
+│                         ┌───────────────┴──────────────┐     │
+│                         │                              │     │
+│                  ┌──────▼───────┐             ┌────────▼───┐ │
+│                  │ Auth Service │             │ PostgreSQL │ │
+│                  │    :6100     │             │    :5432   │ │
+│                  │              │             │            │ │
+│                  │ RSA JWT      │             └────────────┘ │
+│                  │ Open Policy  │                            │
+│                  │ Agent (OPA)  │                            │
+│                  └──────────────┘                            │
+│                                                              │
+│  ┌──────────────────── Monitoring Namespace ──────────────┐ │
+│  │                                                         │ │
+│  │  Prometheus :9090 ─────▶ Sales / Auth Metrics           │ │
+│  │        │                                                │ │
+│  │        ▼                                                │ │
+│  │  Grafana :3000                                          │ │
+│  │                                                         │ │
+│  └─────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────┘
 ```
-┌─────────────────────────────────────────────┐
-│              kind Cluster                   │
-│                                             │
-│  ┌──────────┐     ┌──────────────────────┐  │
-│  │  client  │────▶│     sales :3000     │  │
-│  │ Next.js  │     │                      │  │
-│  │  :3001   │     │  users / products    │  │
-│  └──────────┘     │  homes / vproducts   │  │
-│                   └──────────┬───────────┘  │
-│                              │              │
-│              ┌───────────────┼──────────┐   │
-│              │               │          │   │
-│       ┌──────▼──────┐  ┌────▼─────┐    │    │
-│       │    auth     │  │ Postgres │    │    │
-│       │   :6000     │  │  :5432   │    │    │
-│       │  JWT + OPA  │  │          │    │    │
-│       └─────────────┘  └──────────┘    │    │
-└─────────────────────────────────────────────┘
-```
- 
-**Sales** handles business domains — users, products, homes. It delegates all token validation to the auth service.
- 
-**Auth** is a dedicated authentication service. It signs and validates RSA JWTs, with authorization rules written in Rego and evaluated by Open Policy Agent.
- 
+
+### Core Services
+
+**Sales Service**
+
+Implements the primary business domains, including users, products, and homes. It handles business operations and delegates authentication and authorization to the dedicated Auth service.
+
+**Auth Service**
+
+Provides centralized authentication and authorization capabilities. It signs and validates RSA-based JWTs and evaluates authorization policies using Open Policy Agent (OPA).
+
+**Client**
+
+A Next.js frontend providing the user interface for interacting with the backend services.
+
+**Database**
+
+PostgreSQL provides persistent storage for the application domains.
+
 ---
 
-## Layered Architecture
- 
-Every file has one job. Layers only import downward — nothing in `business/` knows about HTTP, nothing in `foundation/` knows about business rules.
- 
-```
-api/          HTTP handlers, middleware, routing
-app/          Use cases, request/response translation
-business/     Pure domain logic — no HTTP, no SQL
-foundation/   Logger, web primitives, keystore, validation
+## Application Architecture
+
+The Go services follow a layered architecture with explicit separation of responsibilities and dependencies.
+
+```text
+api/          HTTP handlers, middleware, and routing
+app/          Application services and request translation
+business/     Domain logic and business rules
+foundation/   Infrastructure primitives and shared utilities
 ```
 
-**Request lifecycle:**
+Each layer has a defined responsibility. Business logic remains independent of HTTP transport concerns, while infrastructure dependencies are introduced through explicit composition and dependency injection.
 
-```
+### Request Lifecycle
+
+A typical authenticated HTTP request passes through the following components:
+
+```text
 POST /users
-  └── Logger       — structured log with trace ID
-  └── Errors       — centralized error → HTTP status mapping
-  └── Metrics      — request counters via expvar
-  └── Panics       — recover panics, return 500
-  └── Authenticate — validate JWT via auth service
-  └── Authorize    — OPA policy evaluation
-  └── handler      — decode + validate request body
-  └── userapp      — translate HTTP types → domain types
-  └── userbus      — enforce business rules
-  └── userdb       — SQL query against Postgres
+    │
+    ├── Logger          Structured request logging and trace ID
+    ├── Errors          Centralized error handling
+    ├── Metrics         Request and error instrumentation
+    ├── Panics          Panic recovery
+    ├── Authenticate    JWT validation through Auth Service
+    ├── Authorize       OPA policy evaluation
+    │
+    ├── HTTP Handler    Request decoding and validation
+    ├── Application     HTTP-to-domain translation
+    ├── Business Logic  Domain operations and rules
+    └── Data Access     PostgreSQL queries
 ```
 
 ---
 
-## Notable Design Decisions
+## Design Decisions
 
-**Custom HTTP framework** — a thin layer over `net/http`. Handlers return `error`, every request gets a UUID trace ID in context, and middleware chains are explicitly composed per route.
+### Standard Library HTTP Architecture
 
-**Domain isolation via delegate pattern** — business domains never import each other. Cross-domain side effects go through an event bus. When a user is deleted, `userbus` fires a `user/deleted` event — `homebus` and `productbus` react independently.
+The HTTP layer is built on Go's `net/http` package rather than a full-featured web framework.
 
-**OPA for authorization** — authorization rules live in Rego policy files, not Go code. `rule_admin_or_subject` means an admin can act on any user, but a regular user can only act on themselves. 
+Routing, middleware composition, error handling, and request context propagation are implemented explicitly. Handlers return errors to a centralized error-handling mechanism, and requests receive UUID-based trace identifiers through context propagation.
 
-**RSA JWT with key rotation** — auth loads RSA key pairs from disk, keyed by UUID (KID). The KID is embedded in the JWT header so the verifier always knows which public key to use — enabling key rotation without invalidating existing tokens.
+### Domain Isolation and Delegation
 
-**Explicit dependency injection** — no globals. Every dependency flows from `main.go` → `all.go` → handlers. The composition root makes every dependency relationship visible in one place.
+Business domains are kept independent of one another. Cross-domain interactions use a delegate and event-based approach rather than direct dependencies between domain packages.
+
+For example, when a user is deleted, the user domain publishes a `user/deleted` event. Other domains, such as homes and products, can react independently to that event.
+
+### Policy-Based Authorization
+
+Authorization rules are defined in Rego policies and evaluated by Open Policy Agent rather than being embedded directly into application code.
+
+This separates authorization decisions from business implementation and allows policies to evolve independently.
+
+### RSA-Based JWT Authentication
+
+The Auth service uses RSA key pairs to sign and verify JWTs.
+
+Keys are identified through UUID-based Key IDs (KIDs), which are embedded in JWT headers. This allows verification logic to select the appropriate public key and supports key rotation without requiring all existing tokens to become immediately invalid.
+
+### Explicit Dependency Injection
+
+Dependencies are constructed and passed through the application's composition root, beginning in `main.go` and flowing into the application components and handlers.
+
+This avoids hidden global dependencies and makes component relationships explicit.
 
 ---
 
-## 📦 Tech Stack
+## Observability
 
-| | |
+Observability is implemented as part of the infrastructure rather than being limited to application-level logging.
+
+### Metrics: Prometheus
+
+Both Sales and Auth expose metrics through dedicated debug endpoints.
+
+Prometheus collects:
+
+- HTTP request, error, and panic counters.
+- Go runtime metrics.
+- Process CPU and memory metrics.
+- Goroutine and heap allocation statistics.
+
+Existing `expvar` instrumentation is exposed through Prometheus-compatible metrics endpoints.
+
+### Visualization: Grafana
+
+Grafana provides a centralized dashboard for monitoring both application services.
+
+The **Atlas-Service Overview** dashboard includes:
+
+- Service scrape health
+- Process CPU utilization
+- Resident memory usage
+- Go heap allocation
+- Goroutine count
+- HTTP request rates
+- HTTP error rates
+- HTTP panic rates
+
+Dashboard configuration is version-controlled and provisioned through Kubernetes ConfigMaps.
+
+### Debugging and Profiling
+
+The services expose dedicated debug endpoints for runtime inspection and performance analysis:
+
+- `pprof` for CPU, memory, and execution profiling.
+- `expvar` for application-level runtime variables.
+- `statsviz` for visualizing Go runtime statistics.
+
+These endpoints are exposed separately from the main application HTTP interfaces.
+
+---
+
+## Technology Stack
+
+| Category | Technology |
 |---|---|
 | Language | Go 1.25 |
-| HTTP | `net/http` (custom framework) |
-| Database | PostgreSQL 18 + sqlx |
+| HTTP | `net/http`, custom middleware and routing |
+| Architecture | Domain-driven design, layered architecture |
+| Database | PostgreSQL 18, sqlx |
 | Migrations | ardanlabs/darwin |
-| Auth | RSA JWT + Open Policy Agent (Rego) |
-| Config | ardanlabs/conf (env-var driven) |
+| Authentication | RSA JWT |
+| Authorization | Open Policy Agent (Rego) |
+| Configuration | ardanlabs/conf |
 | Frontend | Next.js 16, TypeScript, Tailwind CSS |
-| Containers | Docker — multi-stage builds, Alpine, non-root |
-| Orchestration | Kubernetes via kind + kustomize |
-| Logging | Structured JSON (slog-based, trace ID on every line) |
-| Metrics | expvar + expvarmon + statsviz |
+| Containers | Docker, multi-stage builds, Alpine |
+| Orchestration | Kubernetes, kind, Kustomize |
+| Metrics | Prometheus, expvar |
+| Visualization | Grafana |
+| Debugging | pprof, statsviz |
+| Logging | Structured logfmt logging |
 
 ---
- 
+
 ## Running Locally
- 
+
 ### Prerequisites
- 
-Docker, kind, kubectl, kustomize, Go 1.25+, Node 20+
- 
-### Start everything
- 
+
+- Docker
+- Go 1.25+
+- Node.js 20+
+- kind
+- kubectl
+- Kustomize
+
+### Build and Deploy
+
+The following commands build the application images and deploy the core services to a local kind cluster.
+
 ```bash
-make dev-gotooling   # install Go tools
-make dev-docker      # pull images
- 
-make dev-up          # create kind cluster
-make build           # build Docker images
-make dev-load-db     # load postgres into kind
-make dev-load        # load service images
-make dev-apply       # deploy to cluster
+# Install Go development tools
+make dev-gotooling
+
+# Pull required container images
+make dev-docker
+
+# Create the Kubernetes cluster
+make dev-up
+
+# Build application images
+make build
+
+# Load PostgreSQL and application images into kind
+make dev-load-db
+make dev-load
+
+# Deploy application services
+make dev-apply
 ```
 
-### Verify
- 
+### Deploy Monitoring Infrastructure
+
+Prometheus and Grafana are deployed separately from the application services.
+
+```bash
+# Load monitoring images into kind
+make dev-load-prometheus
+make dev-load-grafana
+
+# Deploy Prometheus
+make dev-apply-monitoring
+
+# Deploy Grafana
+make dev-apply-grafana
+```
+
+### Verify Deployment
+
 ```bash
 make dev-status
 ```
- 
+
+The application workloads are deployed in the `sales-system` namespace, while monitoring components run in the `monitoring` namespace.
+
+### Access Services
+
+Start the local port forwards:
+
+```bash
+make dev-forward-all
 ```
-sales-system   auth-xxx     1/1   Running
-sales-system   client-xxx   1/1   Running
-sales-system   database-0   1/1   Running
-sales-system   sales-xxx    1/1   Running
-```
- 
-Open `http://localhost:3001` → login with `admin@example.com / gophers`
+
+| Component | Local Address |
+|---|---|
+| Next.js Client | http://localhost:3001 |
+| Grafana | http://localhost:3002 |
+| Prometheus | http://localhost:9090 |
+| Sales API | http://localhost:3000 |
+| Auth API | http://localhost:6100 |
+
+The Grafana and Prometheus interfaces provide access to the monitoring infrastructure. The application debug endpoints are available through their respective forwarded ports.
+
+The frontend can be accessed at `http://localhost:3001`.
+
+Development credentials: `admin@example.com / gophers`
 
 ---
 
-### Endpoints
+## API Endpoints
+
+The following table summarizes the primary application endpoints.
 
 | Method | Path | Access |
-|--------|------|--------|
+|---|---|---|
 | `GET` | `/users` | Admin |
 | `GET` | `/users/{id}` | Admin or self |
 | `POST` | `/users` | Admin |
@@ -160,10 +310,13 @@ Open `http://localhost:3001` → login with `admin@example.com / gophers`
 | `GET` | `/readiness` | Public |
 
 ---
- 
+
 ## References
- 
-- [ardanlabs/service](https://github.com/ardanlabs/service) — Bill Kennedy's production Go service pattern
-- [Open Policy Agent](https://www.openpolicyagent.org/) — policy engine for authorization
-- [kind](https://kind.sigs.k8s.io/) — Kubernetes in Docker
----
+
+- [ardanlabs/service](https://github.com/ardanlabs/service) - Go service architecture and engineering patterns.
+- [Open Policy Agent](https://www.openpolicyagent.org/) - Policy-based authorization.
+- [Prometheus](https://prometheus.io/) - Metrics collection and monitoring.
+- [Grafana](https://grafana.com/) - Metrics visualization and dashboards.
+- [Kubernetes](https://kubernetes.io/) - Container orchestration.
+- [kind](https://kind.sigs.k8s.io/) - Local Kubernetes clusters using Docker.
+- [Kustomize](https://kustomize.io/) - Kubernetes configuration management.
