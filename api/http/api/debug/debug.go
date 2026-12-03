@@ -7,6 +7,9 @@ import (
 	"net/http/pprof"
 
 	"github.com/arl/statsviz"
+	"github.com/adrian-qorbani/atlas-service/app/api/metrics"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func Mux() *http.ServeMux {
@@ -20,6 +23,22 @@ func Mux() *http.ServeMux {
 	mux.Handle("/debug/vars/", expvar.Handler())
 
 	statsviz.Register(mux)
+
+		registry := prometheus.NewRegistry()
+
+	registry.MustRegister(
+		prometheus.NewGoCollector(),
+		prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}),
+	)
+
+	if err := metrics.RegisterPrometheus(registry); err != nil {
+		panic(err)
+	}
+
+	mux.Handle("/metrics", promhttp.HandlerFor(
+		registry,
+		promhttp.HandlerOpts{},
+	))
 
 	return mux
 }
