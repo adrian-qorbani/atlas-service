@@ -137,23 +137,43 @@ dev-down:
 
 dev-recreate:
 	kind delete cluster --name $(KIND_CLUSTER) || true
-	make dev-up dev-load dev-apply
+	make dev-up dev-load-db dev-load dev-apply
 
 dev-status-all:
 	kubectl get nodes -o wide
-	kubectl get svc -o wide
-	kubectl get pods -o wide --watch --all-namespaces
+	kubectl get pods -A -o wide
+	kubectl get svc -A -o wide
 
 dev-status:
-	watch -n 2 kubectl get pods -o wide --all-namespaces
+# 	watch -n 2 kubectl get pods -o wide --all-namespaces
+	watch -n 2 'kubectl get pods -n $(NAMESPACE) -o wide'
+
+dev-status-monitoring:
+	watch -n 2 'kubectl get pods -n monitoring -o wide'
 
 # ==============================================================================
 
 dev-load-db:
-	kind load docker-image $(POSTGRES) --name $(KIND_CLUSTER)
+# 	kind load docker-image $(POSTGRES) --name $(KIND_CLUSTER)
+	docker image save --platform linux/amd64 --output /tmp/postgres.tar $(POSTGRES)
+	kind load image-archive /tmp/postgres.tar --name $(KIND_CLUSTER)
+	rm /tmp/postgres.tar
+
+dev-load-prometheus:
+	docker image save --platform linux/amd64 --output /tmp/prometheus.tar $(PROMETHEUS)
+	kind load image-archive /tmp/prometheus.tar --name $(KIND_CLUSTER)
+	rm /tmp/prometheus.tar
+
+dev-load-grafana:
+	docker image save --platform linux/amd64 --output /tmp/grafana.tar $(GRAFANA)
+	kind load image-archive /tmp/grafana.tar --name $(KIND_CLUSTER)
+	rm /tmp/grafana.tar
 
 dev-load-auth:
-	kind load docker-image $(POSTGRES) --name $(KIND_CLUSTER)
+	kind load docker-image $(AUTH_IMAGE) --name $(KIND_CLUSTER)
+
+dev-load-sales:
+	kind load docker-image $(SALES_IMAGE) --name $(KIND_CLUSTER)
 
 dev-load-client:
 	kind load docker-image $(CLIENT_IMAGE) --name $(KIND_CLUSTER) 
@@ -176,6 +196,8 @@ dev-apply:
 	kustomize build zarf/k8s/dev/client | kubectl apply -f -
 	kubectl wait pods --namespace=$(NAMESPACE) --selector app=$(CLIENT_APP) --timeout=120s --for=condition=Ready
 
+# 	kubectl apply -k zarf/k8s/monitoring
+
 dev-apply-db:
 	kustomize build zarf/k8s/dev/database | kubectl apply -f -
 	kubectl rollout status --namespace=$(NAMESPACE) --watch --timeout=120s sts/database
@@ -191,6 +213,14 @@ dev-apply-sales:
 dev-apply-client:
 	kustomize build zarf/k8s/dev/client | kubectl apply -f -
 	kubectl wait pods --namespace=$(NAMESPACE) --selector app=$(CLIENT_APP) --timeout=120s --for=condition=Ready
+
+dev-apply-monitoring:
+	kustomize build zarf/k8s/monitoring | kubectl apply -f -
+	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/prometheus
+
+dev-apply-grafana:
+	kustomize build zarf/k8s/monitoring/grafana | kubectl apply -f -
+	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/grafana
 
 dev-restart:
 	kubectl rollout restart deployment $(AUTH_APP) --namespace=$(NAMESPACE)
@@ -249,6 +279,10 @@ dev-forward-all:
 	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6100:6100 &
 	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3000:3000 &
 	kubectl port-forward -n $(NAMESPACE) svc/client-service 3001:3001 &
+	kubectl port-forward -n $(NAMESPACE) svc/auth-service 6110:6110 &
+	kubectl port-forward -n $(NAMESPACE) svc/sales-service 3010:3010 &
+	kubectl port-forward -n monitoring svc/prometheus 9090:9090 &
+	kubectl port-forward -n monitoring svc/grafana 3002:3000 &
 
 # ==============================================================================
 
@@ -323,3 +357,20 @@ token:
 curl-auth2:
 	curl -il \
 	-H "Authorization: Bearer ${TOKEN}" "http://localhost:61000/auth/authenticate"
+
+grafana-credentials:
+	read -rsp "Choose Grafana admin password: " GRAFANA_PASSWORD
+	echo
+
+	kubectl create secret generic grafana-admin \
+	--namespace monitoring \
+	--from-literal=admin-user=admin \
+	--from-literal=admin-password="$GRAFANA_PASSWORD"
+
+	unset GRAFANA_PASSWORD
+
+curl-prometheus:
+	curl -i "http://localhost:9090/"
+
+curl-grafana:
+	curl -i "http://localhost:3002/"
