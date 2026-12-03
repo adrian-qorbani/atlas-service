@@ -167,6 +167,11 @@ dev-load-db:
 	kind load image-archive /tmp/postgres.tar --name $(KIND_CLUSTER)
 	rm /tmp/postgres.tar
 
+dev-load-tempo:
+	docker image save --platform linux/amd64 --output /tmp/tempo.tar $(TEMPO)
+	kind load image-archive /tmp/tempo.tar --name $(KIND_CLUSTER)
+	rm /tmp/tempo.tar
+
 dev-load-prometheus:
 	docker image save --platform linux/amd64 --output /tmp/prometheus.tar $(PROMETHEUS)
 	kind load image-archive /tmp/prometheus.tar --name $(KIND_CLUSTER)
@@ -247,6 +252,10 @@ dev-apply-loki:
 dev-apply-alloy:
 	kustomize build zarf/k8s/monitoring/alloy | kubectl apply -f -
 	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/alloy
+
+dev-apply-tempo:
+	kustomize build zarf/k8s/monitoring/tempo | kubectl apply -f -
+	kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/tempo
 
 dev-restart:
 	kubectl rollout restart deployment $(AUTH_APP) --namespace=$(NAMESPACE)
@@ -333,6 +342,7 @@ dev-forward-all:
 	kubectl port-forward -n monitoring svc/prometheus 9090:9090 & pids="$$pids $$!"; \
 	kubectl port-forward -n monitoring svc/grafana 3002:3000 & pids="$$pids $$!"; \
 	kubectl port-forward -n monitoring svc/loki 3100:3100 & pids="$$pids $$!"; \
+	kubectl port-forward -n monitoring svc/tempo 3200:3200 & pids="$$pids $$!"; \
 	echo "All port-forwards started. Press Ctrl+C to stop them."; \
 	wait
 
