@@ -19,36 +19,37 @@ Built as an independent engineering project based on the architectural patterns 
 Atlas-Service separates business functionality, authentication, and infrastructure into independently deployed components.
 
 ```text
-┌──────────────────────────────────────────────────────────────┐
-│                       kind Cluster                           │
-│                                                              │
-│  ┌──────────────┐       ┌───────────────────────────────┐    │
-│  │   Client     │       │        Sales Service         │    │
-│  │   Next.js    │──────▶│          :3000                │    │
-│  │   :3001      │       │                               │    │
-│  └──────────────┘       │  Users / Products / Homes     │    │
-│                         └───────────────┬───────────────┘    │
-│                                         │                    │
-│                         ┌───────────────┴──────────────┐     │
-│                         │                              │     │
-│                  ┌──────▼───────┐             ┌────────▼───┐ │
-│                  │ Auth Service │             │ PostgreSQL │ │
-│                  │    :6100     │             │    :5432   │ │
-│                  │              │             │            │ │
-│                  │ RSA JWT      │             └────────────┘ │
-│                  │ Open Policy  │                            │
-│                  │ Agent (OPA)  │                            │
-│                  └──────────────┘                            │
-│                                                              │
-│  ┌──────────────────── Monitoring Namespace ──────────────┐ │
-│  │                                                         │ │
-│  │  Prometheus :9090 ─────▶ Sales / Auth Metrics           │ │
-│  │        │                                                │ │
-│  │        ▼                                                │ │
-│  │  Grafana :3000                                          │ │
-│  │                                                         │ │
-│  └─────────────────────────────────────────────────────────┘ │
-└──────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│                            kind Cluster                             │
+│                                                                     │
+│  ┌──────────────┐       ┌───────────────────────────────┐           │
+│  │   Client     │       │        Sales Service         │           │
+│  │   Next.js    │──────▶│          :3000                │           │
+│  │   :3001      │       │                               │           │
+│  └──────────────┘       │  Users / Products / Homes     │           │
+│                         └───────────────┬───────────────┘           │
+│                                         │                           │
+│                         ┌───────────────┴──────────────┐            │
+│                         │                              │            │
+│                  ┌──────▼───────┐             ┌────────▼───┐        │
+│                  │ Auth Service │             │ PostgreSQL │        │
+│                  │    :6100     │             │    :5432   │        │
+│                  │              │             │            │        │
+│                  │ RSA JWT      │             └────────────┘        │
+│                  │ Open Policy  │                                   │
+│                  │ Agent (OPA)  │                                   │
+│                  └──────────────┘                                   │
+│                                                                     │
+│  ┌──────────────────── Monitoring Namespace ────────────────────┐  │
+│  │                                                               │  │
+│  │  Prometheus :9090 ─────▶ Sales / Auth Metrics                 │  │
+│  │                                                               │  │
+│  │  Sales / Auth Logs ─────▶ Alloy ─────▶ Loki :3100             │  │
+│  │                                                               │  │
+│  │  Grafana :3000 ─────────▶ Prometheus / Loki                   │  │
+│  │                                                               │  │
+│  └───────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Core Services
@@ -91,7 +92,7 @@ A typical authenticated HTTP request passes through the following components:
 ```text
 POST /users
     │
-    ├── Logger          Structured request logging and trace ID
+    ├── Logger          Structured JSON request logging and trace ID
     ├── Errors          Centralized error handling
     ├── Metrics         Request and error instrumentation
     ├── Panics          Panic recovery
@@ -144,6 +145,8 @@ This avoids hidden global dependencies and makes component relationships explici
 
 Observability is implemented as part of the infrastructure rather than being limited to application-level logging.
 
+The monitoring stack is deployed independently in the Kubernetes `monitoring` namespace.
+
 ### Metrics: Prometheus
 
 Both Sales and Auth expose metrics through dedicated debug endpoints.
@@ -155,11 +158,11 @@ Prometheus collects:
 - Process CPU and memory metrics.
 - Goroutine and heap allocation statistics.
 
-Existing `expvar` instrumentation is exposed through Prometheus-compatible metrics endpoints.
+Existing `expvar` instrumentation is exposed through Prometheus-compatible metrics endpoints. Prometheus periodically scrapes both services using their internal Kubernetes service addresses.
 
 ### Visualization: Grafana
 
-Grafana provides a centralized dashboard for monitoring both application services.
+Grafana provides centralized visualization for application metrics and logs through provisioned data sources.
 
 The **Atlas-Service Overview** dashboard includes:
 
@@ -172,7 +175,41 @@ The **Atlas-Service Overview** dashboard includes:
 - HTTP error rates
 - HTTP panic rates
 
+The **Atlas-Service Logs** dashboard includes:
+
+- Log ingestion rate
+- Log level distribution
+- Readiness failure counts
+- Application error rates
+- Recent application logs
+- Readiness failure details
+
 Dashboard configuration is version-controlled and provisioned through Kubernetes ConfigMaps.
+
+### Log Aggregation: Loki and Alloy
+
+Application logs are emitted as structured JSON lines by the Go services.
+
+Grafana Alloy discovers application Pods through Kubernetes service discovery, collects their container logs, and forwards them to Loki.
+
+The collection pipeline is:
+
+```text
+Sales / Auth Containers
+          │
+          ▼
+     Grafana Alloy
+          │
+          ▼
+        Loki
+          │
+          ▼
+       Grafana
+```
+
+Logs retain their original JSON structure and are queryable through Grafana using LogQL.
+
+Kubernetes metadata such as namespace, Pod, container, and application labels is attached during collection.
 
 ### Debugging and Profiling
 
@@ -183,6 +220,12 @@ The services expose dedicated debug endpoints for runtime inspection and perform
 - `statsviz` for visualizing Go runtime statistics.
 
 These endpoints are exposed separately from the main application HTTP interfaces.
+
+### Distributed Tracing: Planned
+
+Distributed tracing is the next observability milestone.
+
+The planned implementation uses OpenTelemetry instrumentation in the Go services and Grafana Tempo for trace storage and querying. The objective is to follow requests across service boundaries and correlate traces with existing structured application logs.
 
 ---
 
@@ -202,9 +245,11 @@ These endpoints are exposed separately from the main application HTTP interfaces
 | Containers | Docker, multi-stage builds, Alpine |
 | Orchestration | Kubernetes, kind, Kustomize |
 | Metrics | Prometheus, expvar |
+| Logging | Structured JSON logging |
+| Log Collection | Grafana Alloy |
+| Log Storage | Grafana Loki |
 | Visualization | Grafana |
 | Debugging | pprof, statsviz |
-| Logging | Structured logfmt logging |
 
 ---
 
@@ -246,18 +291,27 @@ make dev-apply
 
 ### Deploy Monitoring Infrastructure
 
-Prometheus and Grafana are deployed separately from the application services.
+The monitoring stack is deployed separately from the application services.
 
 ```bash
 # Load monitoring images into kind
 make dev-load-prometheus
 make dev-load-grafana
+make dev-load-loki
+make dev-load-alloy
 
 # Deploy Prometheus
 make dev-apply-monitoring
 
 # Deploy Grafana
 make dev-apply-grafana
+
+# Deploy Loki
+make dev-apply-loki
+
+# Deploy Alloy
+kustomize build zarf/k8s/monitoring/alloy | kubectl apply -f -
+kubectl rollout status --namespace=monitoring --watch --timeout=120s deployment/alloy
 ```
 
 ### Verify Deployment
@@ -281,10 +335,13 @@ make dev-forward-all
 | Next.js Client | http://localhost:3001 |
 | Grafana | http://localhost:3002 |
 | Prometheus | http://localhost:9090 |
+| Loki | http://localhost:3100 |
 | Sales API | http://localhost:3000 |
 | Auth API | http://localhost:6100 |
+| Sales Debug | http://localhost:3010 |
+| Auth Debug | http://localhost:6110 |
 
-The Grafana and Prometheus interfaces provide access to the monitoring infrastructure. The application debug endpoints are available through their respective forwarded ports.
+The Grafana and Prometheus interfaces provide access to the monitoring infrastructure. Loki can also be queried through Grafana Explore.
 
 The frontend can be accessed at `http://localhost:3001`.
 
@@ -317,6 +374,8 @@ The following table summarizes the primary application endpoints.
 - [Open Policy Agent](https://www.openpolicyagent.org/) - Policy-based authorization.
 - [Prometheus](https://prometheus.io/) - Metrics collection and monitoring.
 - [Grafana](https://grafana.com/) - Metrics visualization and dashboards.
+- [Grafana Loki](https://grafana.com/oss/loki/) - Log aggregation and querying.
+- [Grafana Alloy](https://grafana.com/docs/alloy/latest/) - OpenTelemetry-compatible telemetry collector and log pipeline.
 - [Kubernetes](https://kubernetes.io/) - Container orchestration.
 - [kind](https://kind.sigs.k8s.io/) - Local Kubernetes clusters using Docker.
 - [Kustomize](https://kustomize.io/) - Kubernetes configuration management.
