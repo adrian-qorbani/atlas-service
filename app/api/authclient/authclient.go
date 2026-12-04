@@ -13,11 +13,12 @@ import (
 
 	"github.com/adrian-qorbani/atlas-service/app/api/errs"
 	"github.com/adrian-qorbani/atlas-service/foundation/logger"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // the WithClient function at the time a AuthAPI is constructed.
 var defaultClient = http.Client{
-	Transport: &http.Transport{
+	Transport: otelhttp.NewTransport(&http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
@@ -29,7 +30,7 @@ var defaultClient = http.Client{
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-	},
+	}),
 }
 
 // Client represents a client that can talk to the auth service.
