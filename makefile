@@ -4,6 +4,7 @@
 .PHONY: dev-apply dev-apply-monitoring dev-apply-grafana
 .PHONY: dev-apply-loki dev-apply-alloy
 .PHONY: test test-race lint vuln-check
+.PHONY: dev-top
 
 .DEFAULT_GOAL := help
 
@@ -443,3 +444,9 @@ validate-alloy-config:
 		-v "$PWD/zarf/k8s/monitoring/alloy/alloy-config.yaml:/tmp/alloy-config.yaml:ro" \
 		grafana/alloy:v1.22.0 \
 		fmt /dev/null
+
+tempo-filter-by-service:
+	curl -s "http://localhost:3200/api/search?limit=100" | grep -o '"rootServiceName":"[^"]*"' | sort | uniq -c
+
+dev-top:
+	@kubectl top pods --all-namespaces --containers --sort-by=memory
