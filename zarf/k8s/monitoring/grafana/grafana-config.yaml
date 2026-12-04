@@ -22,6 +22,12 @@ data:
         access: proxy
         url: http://loki.monitoring.svc.cluster.local:3100
         editable: true
+        jsonData:
+          derivedFields:
+            - name: TraceID
+              matcherRegex: '"trace_id":"([0-9a-f]{32})"'
+              datasourceUid: tempo
+              url: '$${__value.raw}'
 
       - name: Tempo
         uid: tempo
@@ -29,3 +35,16 @@ data:
         access: proxy
         url: http://tempo.monitoring.svc.cluster.local:3200
         editable: true
+        jsonData:
+          tracesToLogsV2:
+            datasourceUid: loki
+            spanStartTimeShift: 1m
+            spanEndTimeShift: 1m
+            tags:
+              - key: service.name
+                value: app
+            filterByTraceID: true
+            filterBySpanID: false
+            customQuery: false
+          nodeGraph:
+            enabled: true
